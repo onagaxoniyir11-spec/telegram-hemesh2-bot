@@ -262,6 +262,158 @@ def get_country_flag(country_name, country_code=""):
     return "🌐"
 
 
+# ----------------- COUNTRY CODE & NAME SEARCH HELPER -----------------
+def _normalize_dial_code(raw_code):
+    s = str(raw_code or "").strip()
+    digits = "".join(ch for ch in s if ch.isdigit())
+    return f"+{digits}" if digits else ""
+
+
+def is_country_search_query(raw_text):
+    if not raw_text:
+        return False
+    s = raw_text.strip()
+    if not s or s.startswith("/"):
+        return False
+    if s.startswith("+"):
+        digits = "".join(ch for ch in s[1:] if ch.isdigit())
+        return len(digits) >= 1
+    if s.isdigit():
+        return len(s) >= 1
+    clean_s = strip_leading_flag(s).lower()
+    if len(clean_s) >= 2:
+        with state_lock:
+            items_snapshot = list(product_inventory.get("Countries", {}).get("items", {}).items())
+        for country_key, data in items_snapshot:
+            names = data.get("names", {}) or {}
+            candidates = [
+                strip_leading_flag(country_key).lower(),
+                strip_leading_flag(names.get("en", "")).lower(),
+                strip_leading_flag(names.get("zh", "")).lower(),
+            ]
+            if any(clean_s in c or c in clean_s for c in candidates if c):
+                return True
+        if clean_s in COUNTRY_ZH_NAMES or any(clean_s in k for k in COUNTRY_ZH_NAMES):
+            return True
+    return False
+
+
+def search_countries_by_query(raw_text, lang_code="en"):
+    s = (raw_text or "").strip()
+    s_lower = strip_leading_flag(s).lower()
+    query_dial = _normalize_dial_code(s) if (s.startswith("+") or s.isdigit()) else ""
+
+    with state_lock:
+        items_snapshot = list(product_inventory.get("Countries", {}).get("items", {}).items())
+
+    exact_matches = []
+    partial_matches = []
+
+    for country_key, data in items_snapshot:
+        c_code = str(data.get("code", "") or "").strip()
+        c_dial = _normalize_dial_code(c_code)
+        price = float(data.get("price", 1.00))
+        names = data.get("names", {}) or {}
+        en_name = strip_leading_flag(names.get("en", country_key)).lower()
+        zh_name = strip_leading_flag(names.get("zh", "")).lower()
+        key_name = strip_leading_flag(country_key).lower()
+        mapped_zh = COUNTRY_ZH_NAMES.get(key_name, "").lower()
+
+        zip_stock_count = sum(len(zf.get("extracted_files", [])) for zf in (data.get("zip_files") or []))
+        total_stock = len(data.get("accounts") or []) + zip_stock_count
+
+        entry = {
+            "country_key": country_key,
+            "code": c_code,
+            "price": price,
+            "stock": total_stock,
+            "flag": get_country_flag(country_key, c_code),
+            "display_name": format_country_display_name(country_key, names.get(lang_code, country_key), lang_code),
+        }
+
+        if query_dial:
+            if c_dial == query_dial:
+                exact_matches.append(entry)
+            elif c_dial.startswith(query_dial):
+                partial_matches.append(entry)
+        else:
+            all_names = [n for n in [key_name, en_name, zh_name, mapped_zh] if n]
+            if any(s_lower == n for n in all_names):
+                exact_matches.append(entry)
+            elif any(s_lower in n for n in all_names):
+                partial_matches.append(entry)
+
+    return exact_matches if exact_matches else partial_matches
+
+
+def send_country_search_results(chat_id, user_id, query_text):
+    lang_code = get_lang(user_id)
+    is_zh = lang_code == "zh"
+    t = LANG[lang_code]
+    clean_q = query_text.strip()
+    matches = search_countries_by_query(clean_q, lang_code)
+
+    if is_zh:
+        header = (
+            f"🔍 搜索结果：<code>{clean_q}</code>\n"
+            f"──────────────────────\n"
+            f"💡 <i>大批量采购前请先小额测试下单。</i>"
+        )
+    else:
+        header = (
+            f"🔍 Search: <code>{clean_q}</code>\n"
+            f"──────────────────────\n"
+            f"💡 <i>If new to our shop, please test with a small order first.</i>"
+        )
+
+    if not matches:
+        not_found_txt = (
+            f"{header}\n\n❌ 未找到与 <code>{clean_q}</code> 匹配的国家或区号。"
+            if is_zh
+            else f"{header}\n\n❌ No country or code found matching <code>{clean_q}</code>."
+        )
+        send_colored_main_menu_back(chat_id, not_found_txt, user_id)
+        return
+
+    styles_cycle = ["success", "primary", "danger"]
+    inline_keyboard = []
+    for idx, m in enumerate(matches):
+        btn_text = f"{m['flag']} {m['code']} {m['display_name']}  •  ${m['price']:.2f}  |  📦 {m['stock']}"
+        inline_keyboard.append([{
+            "text": btn_text,
+            "callback_data": f"select_country_{m['country_key']}",
+            "style": styles_cycle[idx % len(styles_cycle)]
+        }])
+
+    inline_keyboard.append([
+        {"text": t["main_menu"], "callback_data": "go_main_menu", "style": "primary"}
+    ])
+
+    reply_markup_json = json.dumps({"inline_keyboard": inline_keyboard})
+    try:
+        res = http_session.post(
+            f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+            data={
+                "chat_id": chat_id,
+                "text": header,
+                "parse_mode": "HTML",
+                "reply_markup": reply_markup_json
+            },
+            timeout=10
+        )
+        if res.status_code == 200:
+            return
+    except Exception as e:
+        print(f"Search result colored keyboard warning: {e}")
+
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    for m in matches:
+        btn_text = f"{m['flag']} {m['code']} {m['display_name']}  •  ${m['price']:.2f}  |  📦 {m['stock']}"
+        markup.add(types.InlineKeyboardButton(btn_text, callback_data=f"select_country_{m['country_key']}"))
+    markup.add(types.InlineKeyboardButton(t["main_menu"], callback_data="go_main_menu"))
+    bot.send_message(chat_id, header, parse_mode="HTML", reply_markup=markup)
+
+
 # ----------------- FLASK WEB SERVER & ASYNC WEBHOOK WORKER -----------------
 app = Flask(__name__)
 
@@ -635,7 +787,7 @@ LANG = {
         "products": (
             "✨ <b>AVAILABLE COUNTRIES &amp; STOCK</b> ✨\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
-            "🌍 Select a country below to view details &amp; purchase:"
+            "🌍 Select a country below or type a country code (e.g. <code>+95</code>) to search:"
         ),
         "account": (
             "╔══════════════════════╗\n"
@@ -882,7 +1034,7 @@ LANG = {
         "products": (
             "✨ <b>可用国家与实时库存</b> ✨\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
-            "🌍 请点击下方国家查看详情并购买："
+            "🌍 请点击下方国家，或直接输入国家区号（如 <code>+95</code>）进行搜索："
         ),
         "account": (
             "╔══════════════════════╗\n"
@@ -2487,6 +2639,11 @@ def handle_all_messages(message):
             send_colored_payment_methods(message.chat.id, user_id, custom_amount)
         except ValueError:
             bot.send_message(message.chat.id, t["invalid_amount"])
+        return
+
+    # 4. Country Code / Country Name Search when idle
+    if not state and text and is_country_search_query(text):
+        send_country_search_results(message.chat.id, user_id, text)
         return
 
 
