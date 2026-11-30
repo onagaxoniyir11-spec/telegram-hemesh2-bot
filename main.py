@@ -78,6 +78,11 @@ DEFAULT_PAYMENT_CONFIG = {
     "bep20": {
         "address": "0x0d1EfB4513457Bc5f19B9066664cfaDeE4F27860",
         "min_deposit": 3.00
+    },
+    "okpay": {
+        "address": "9181422334",
+        "username": "@mquTTp",
+        "min_deposit": 3.00
     }
 }
 
@@ -87,19 +92,21 @@ payment_config = json.loads(json.dumps(DEFAULT_PAYMENT_CONFIG))
 def get_payment_method_cfg(net_key):
     with state_lock:
         cfg = payment_config.get(net_key, {})
-        default_cfg = DEFAULT_PAYMENT_CONFIG.get(net_key, {"address": "", "min_deposit": 3.00})
+        default_cfg = DEFAULT_PAYMENT_CONFIG.get(net_key, {"address": "", "username": "", "min_deposit": 3.00})
         addr = str(cfg.get("address") or default_cfg["address"]).strip()
+        uname = str(cfg.get("username") or default_cfg.get("username", "")).strip()
         try:
             min_dep = round(float(cfg.get("min_deposit", default_cfg["min_deposit"])), 2)
         except Exception:
             min_dep = float(default_cfg["min_deposit"])
-        return {"address": addr, "min_deposit": min_dep}
+        return {"address": addr, "username": uname, "min_deposit": min_dep}
 
 
 def get_global_min_deposit():
     trc = get_payment_method_cfg("trc20")["min_deposit"]
     bep = get_payment_method_cfg("bep20")["min_deposit"]
-    return round(min(trc, bep), 2)
+    okp = get_payment_method_cfg("okpay")["min_deposit"]
+    return round(min(trc, bep, okp), 2)
 
 
 def submit_bg(fn, *args, **kwargs):
@@ -671,10 +678,12 @@ def load_data_from_firebase():
         pcfg = fb_get("payment_config")
         merged_cfg = json.loads(json.dumps(DEFAULT_PAYMENT_CONFIG))
         if pcfg and isinstance(pcfg, dict):
-            for net_k in ("trc20", "bep20"):
+            for net_k in ("trc20", "bep20", "okpay"):
                 if isinstance(pcfg.get(net_k), dict):
                     if pcfg[net_k].get("address"):
                         merged_cfg[net_k]["address"] = str(pcfg[net_k]["address"]).strip()
+                    if pcfg[net_k].get("username"):
+                        merged_cfg[net_k]["username"] = str(pcfg[net_k]["username"]).strip()
                     if pcfg[net_k].get("min_deposit") is not None:
                         try:
                             val = float(pcfg[net_k]["min_deposit"])
@@ -862,6 +871,7 @@ LANG = {
             "💳 <b>Available Payment Methods:</b>\n"
             "• 🔗 <b>USDT (TRC20)</b> — Min <code>${trc_min:.2f}</code>\n"
             "• 🔗 <b>USDT (BEP20)</b> — Min <code>${bep_min:.2f}</code>\n"
+            "• 💳 <b>OKPay</b> — Min <code>${okp_min:.2f}</code>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
             "👇 <i>Select your recharge amount below, then choose a payment network:</i>"
         ),
@@ -945,6 +955,7 @@ LANG = {
         ),
         "pay_trc20": "💵 USDT (TRC20)  •  Min ${trc_min:.2f}",
         "pay_bep20": "💵 USDT (BEP20)  •  Min ${bep_min:.2f}",
+        "pay_okpay": "💳 OKPay  •  Min ${okp_min:.2f}",
         "send_txid_btn": "📤 Send Order Id / TxID",
         "txid_prompt": (
             "╔══════════════════════╗\n"
@@ -1048,7 +1059,7 @@ LANG = {
             "💰 <b>Credit:</b> <code>{credit}</code>\n"
             "📦 <b>Order:</b> <code>{order_id}</code>\n"
             "🌐 <b>Network:</b> <b>{network}</b>\n"
-            "📍 <b>Address:</b> <code>{address}</code>\n"
+            "📍 <b>Address:</b> <code>{address}</code>{extra_info}\n"
             "🕒 <b>Created:</b> <code>{expires}</code>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
             "⚠️ <i>Send exactly <b>{send_val}</b>, including all decimals. This amount was converted from <b>${amount:.2f}</b> at the Binance price when the order was created and ends in a unique identifier; <b>${amount:.2f}</b> is credited when it arrives.</i>\n\n"
@@ -1109,6 +1120,7 @@ LANG = {
             "💳 <b>可用支付方式：</b>\n"
             "• 🔗 <b>USDT (TRC20)</b> — 最低 <code>${trc_min:.2f}</code>\n"
             "• 🔗 <b>USDT (BEP20)</b> — 最低 <code>${bep_min:.2f}</code>\n"
+            "• 💳 <b>OKPay</b> — 最低 <code>${okp_min:.2f}</code>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
             "👇 <i>请在下方选择充值金额，然后选择支付网络：</i>"
         ),
@@ -1193,6 +1205,7 @@ LANG = {
         ),
         "pay_trc20": "💵 USDT (TRC20)  •  最低 ${trc_min:.2f}",
         "pay_bep20": "💵 USDT (BEP20)  •  最低 ${bep_min:.2f}",
+        "pay_okpay": "💳 OKPay  •  最低 ${okp_min:.2f}",
         "send_txid_btn": "📤 提交订单号 / 交易哈希",
         "txid_prompt": (
             "╔══════════════════════╗\n"
@@ -1296,7 +1309,7 @@ LANG = {
             "💰 <b>到账金额：</b> <code>{credit}</code>\n"
             "📦 <b>订单编号：</b> <code>{order_id}</code>\n"
             "🌐 <b>转账网络：</b> <b>{network}</b>\n"
-            "📍 <b>收款地址：</b> <code>{address}</code>\n"
+            "📍 <b>收款地址：</b> <code>{address}</code>{extra_info}\n"
             "🕒 <b>创建时间：</b> <code>{expires}</code>\n"
             "━━━━━━━━━━━━━━━━━━━━━━\n"
             "⚠️ <i>请准确转账 <b>{send_val}</b>（包含所有小数位）。该金额按创建订单时的汇率由 <b>${amount:.2f}</b> 换算并带有唯一识别尾数；到账后将为您充值 <b>${amount:.2f}</b>。</i>\n\n"
@@ -1311,7 +1324,8 @@ def get_deposit_menu_text(user_id):
     t = LANG[get_lang(user_id)]
     trc_min = get_payment_method_cfg("trc20")["min_deposit"]
     bep_min = get_payment_method_cfg("bep20")["min_deposit"]
-    return t["deposit"].format(trc_min=trc_min, bep_min=bep_min)
+    okp_min = get_payment_method_cfg("okpay")["min_deposit"]
+    return t["deposit"].format(trc_min=trc_min, bep_min=bep_min, okp_min=okp_min)
 
 
 def get_lang(user_id):
@@ -1618,10 +1632,12 @@ def get_payment_methods_keyboard(user_id):
     t = LANG[get_lang(user_id)]
     trc_min = get_payment_method_cfg("trc20")["min_deposit"]
     bep_min = get_payment_method_cfg("bep20")["min_deposit"]
+    okp_min = get_payment_method_cfg("okpay")["min_deposit"]
     markup = types.InlineKeyboardMarkup(row_width=1)
     markup.add(
         types.InlineKeyboardButton(t["pay_trc20"].format(trc_min=trc_min), callback_data="order_usdt_trc20"),
         types.InlineKeyboardButton(t["pay_bep20"].format(bep_min=bep_min), callback_data="order_usdt_bep20"),
+        types.InlineKeyboardButton(t["pay_okpay"].format(okp_min=okp_min), callback_data="order_okpay"),
         types.InlineKeyboardButton(t["cancel"], callback_data="dep_cancel")
     )
     return markup
@@ -1631,11 +1647,13 @@ def send_colored_payment_methods(chat_id, user_id, amount, message_id=None):
     t = LANG[get_lang(user_id)]
     trc_min = get_payment_method_cfg("trc20")["min_deposit"]
     bep_min = get_payment_method_cfg("bep20")["min_deposit"]
+    okp_min = get_payment_method_cfg("okpay")["min_deposit"]
     text = t["selected_amount_pay"].format(amount=amount)
 
     inline_keyboard = [
         [{"text": t["pay_trc20"].format(trc_min=trc_min), "callback_data": "order_usdt_trc20", "style": "success"}],
         [{"text": t["pay_bep20"].format(bep_min=bep_min), "callback_data": "order_usdt_bep20", "style": "primary"}],
+        [{"text": t["pay_okpay"].format(okp_min=okp_min), "callback_data": "order_okpay", "style": "success"}],
         [{"text": t["cancel"], "callback_data": "dep_cancel", "style": "danger"}]
     ]
 
@@ -2114,7 +2132,10 @@ def get_admin_panel_keyboard(user_id):
     markup.add(
         types.InlineKeyboardButton("📢 全员群发消息" if is_zh else "📢 Broadcast Message", callback_data="admin_broadcast_start"),
         types.InlineKeyboardButton("👥 用户与余额管理" if is_zh else "👥 Management (Users & Balance)", callback_data="admin_management"),
-        types.InlineKeyboardButton("💳 支付设置 (TRC20 / BEP20)" if is_zh else "💳 Payment Settings (TRC20 / BEP20)", callback_data="admin_payment_settings"),
+        types.InlineKeyboardButton(
+            "💳 支付设置 (TRC20 / BEP20 / OKPay)" if is_zh else "💳 Payment Settings (TRC20 / BEP20 / OKPay)",
+            callback_data="admin_payment_settings"
+        ),
         types.InlineKeyboardButton("➕ 添加新国家" if is_zh else "➕ Add New Country", callback_data="admin_add_country"),
         types.InlineKeyboardButton("🗂️ 上传压缩包库存" if is_zh else "🗂️ Add Zip File Stock", callback_data="admin_add_zip_menu"),
         types.InlineKeyboardButton("✏️ 编辑 / 删除国家" if is_zh else "✏️ Edit / Delete Countries", callback_data="admin_edit_delete_countries_menu"),
@@ -2124,33 +2145,51 @@ def get_admin_panel_keyboard(user_id):
     return markup
 
 
+def _get_net_label(net_key):
+    return {
+        "trc20": "USDT (TRC20)",
+        "bep20": "USDT (BEP20)",
+        "okpay": "OKPay"
+    }.get(net_key, net_key.upper())
+
+
 def get_payment_settings_text(lang_code="en"):
     trc = get_payment_method_cfg("trc20")
     bep = get_payment_method_cfg("bep20")
+    okp = get_payment_method_cfg("okpay")
+    okp_user_line_zh = f"\n   👤 用户名：<code>{okp['username']}</code>" if okp.get("username") else ""
+    okp_user_line_en = f"\n   👤 Username: <code>{okp['username']}</code>" if okp.get("username") else ""
+
     if lang_code == "zh":
         return (
-            f"💳 支付方式设置 (TRC20 / BEP20)\n"
+            f"💳 支付方式设置 (TRC20 / BEP20 / OKPay)\n"
             f"──────────────────────\n"
             f"🔹 <b>USDT (TRC20)</b>\n"
             f"   📍 地址：<code>{trc['address']}</code>\n"
             f"   💵 最低充值：<code>${trc['min_deposit']:.2f}</code>\n\n"
             f"🔹 <b>USDT (BEP20)</b>\n"
             f"   📍 地址：<code>{bep['address']}</code>\n"
-            f"   💵 最低充值：<code>${bep['min_deposit']:.2f}</code>\n"
+            f"   💵 最低充值：<code>${bep['min_deposit']:.2f}</code>\n\n"
+            f"🔹 <b>OKPay</b>\n"
+            f"   📍 收款账号：<code>{okp['address']}</code>{okp_user_line_zh}\n"
+            f"   💵 最低充值：<code>${okp['min_deposit']:.2f}</code>\n"
             f"──────────────────────\n"
-            f"请选择要修改的地址或最低充值金额："
+            f"请选择要修改的地址/账号或最低充值金额："
         )
     return (
-        f"💳 Payment Settings (TRC20 / BEP20)\n"
+        f"💳 Payment Settings (TRC20 / BEP20 / OKPay)\n"
         f"──────────────────────\n"
         f"🔹 <b>USDT (TRC20)</b>\n"
         f"   📍 Address: <code>{trc['address']}</code>\n"
         f"   💵 Min Deposit: <code>${trc['min_deposit']:.2f}</code>\n\n"
         f"🔹 <b>USDT (BEP20)</b>\n"
         f"   📍 Address: <code>{bep['address']}</code>\n"
-        f"   💵 Min Deposit: <code>${bep['min_deposit']:.2f}</code>\n"
+        f"   💵 Min Deposit: <code>${bep['min_deposit']:.2f}</code>\n\n"
+        f"🔹 <b>OKPay</b>\n"
+        f"   📍 Account ID: <code>{okp['address']}</code>{okp_user_line_en}\n"
+        f"   💵 Min Deposit: <code>${okp['min_deposit']:.2f}</code>\n"
         f"──────────────────────\n"
-        f"Select a wallet address or minimum deposit to update:"
+        f"Select a wallet address/account or minimum deposit to update:"
     )
 
 
@@ -2162,6 +2201,8 @@ def get_payment_settings_keyboard(lang_code="en"):
         types.InlineKeyboardButton("💵 修改 TRC20 最低充值" if is_zh else "💵 Edit TRC20 Min Deposit", callback_data="admin_edit_pay_min_trc20"),
         types.InlineKeyboardButton("✏️ 修改 BEP20 收款地址" if is_zh else "✏️ Edit BEP20 Wallet Address", callback_data="admin_edit_pay_addr_bep20"),
         types.InlineKeyboardButton("💵 修改 BEP20 最低充值" if is_zh else "💵 Edit BEP20 Min Deposit", callback_data="admin_edit_pay_min_bep20"),
+        types.InlineKeyboardButton("✏️ 修改 OKPay 收款账号" if is_zh else "✏️ Edit OKPay Account ID", callback_data="admin_edit_pay_addr_okpay"),
+        types.InlineKeyboardButton("💵 修改 OKPay 最低充值" if is_zh else "💵 Edit OKPay Min Deposit", callback_data="admin_edit_pay_min_okpay"),
         types.InlineKeyboardButton("🛠️ 返回管理面板" if is_zh else "🛠️ Back to Admin Panel", callback_data="admin_back")
     )
     return markup
@@ -2437,8 +2478,8 @@ def handle_all_messages(message):
     if state.startswith("waiting_for_pay_addr_") and is_admin(user_id):
         net_key = state.replace("waiting_for_pay_addr_", "", 1)
         new_addr = text.strip()
-        if net_key not in ("trc20", "bep20") or not new_addr:
-            err_a = "❌ 请输入有效的钱包地址：" if is_zh else "❌ Please enter a valid wallet address:"
+        if net_key not in ("trc20", "bep20", "okpay") or not new_addr:
+            err_a = "❌ 请输入有效的钱包地址或收款账号：" if is_zh else "❌ Please enter a valid wallet address or account ID:"
             bot.send_message(message.chat.id, err_a)
             return
         with state_lock:
@@ -2447,11 +2488,11 @@ def handle_all_messages(message):
             payment_config[net_key]["address"] = new_addr
             user_states.pop(user_id, None)
         submit_bg(save_payment_config)
-        net_label = "USDT (TRC20)" if net_key == "trc20" else "USDT (BEP20)"
+        net_label = _get_net_label(net_key)
         ok_a = (
-            f"✅ {net_label} 收款地址已更新为：\n<code>{new_addr}</code>"
+            f"✅ {net_label} 收款账号/地址已更新为：\n<code>{new_addr}</code>"
             if is_zh
-            else f"✅ {net_label} wallet address updated to:\n<code>{new_addr}</code>"
+            else f"✅ {net_label} wallet address/account updated to:\n<code>{new_addr}</code>"
         )
         bot.send_message(
             message.chat.id,
@@ -2463,7 +2504,7 @@ def handle_all_messages(message):
 
     if state.startswith("waiting_for_pay_min_") and is_admin(user_id):
         net_key = state.replace("waiting_for_pay_min_", "", 1)
-        if net_key not in ("trc20", "bep20"):
+        if net_key not in ("trc20", "bep20", "okpay"):
             return
         try:
             new_min = round(float(text.strip()), 2)
@@ -2479,7 +2520,7 @@ def handle_all_messages(message):
             payment_config[net_key]["min_deposit"] = new_min
             user_states.pop(user_id, None)
         submit_bg(save_payment_config)
-        net_label = "USDT (TRC20)" if net_key == "trc20" else "USDT (BEP20)"
+        net_label = _get_net_label(net_key)
         ok_m = (
             f"✅ {net_label} 最低充值金额已更新为 <code>${new_min:.2f}</code>！"
             if is_zh
@@ -3051,18 +3092,18 @@ def handle_inline_clicks(call):
         if not is_admin(user_id):
             return
         net_key = call.data.replace("admin_edit_pay_addr_", "", 1)
-        if net_key not in ("trc20", "bep20"):
+        if net_key not in ("trc20", "bep20", "okpay"):
             return
         current_addr = get_payment_method_cfg(net_key)["address"]
         with state_lock:
             user_states[user_id] = f"waiting_for_pay_addr_{net_key}"
-        net_label = "USDT (TRC20)" if net_key == "trc20" else "USDT (BEP20)"
+        net_label = _get_net_label(net_key)
         bot.answer_callback_query(call.id, net_label)
         try:
             prompt_a = (
-                f"✏️ 修改 {net_label} 收款地址\n\n当前地址：<code>{current_addr}</code>\n\n请输入新的钱包地址："
+                f"✏️ 修改 {net_label} 收款账号/地址\n\n当前值：<code>{current_addr}</code>\n\n请输入新的收款账号或地址："
                 if is_zh
-                else f"✏️ Edit {net_label} Wallet Address\n\nCurrent Address: <code>{current_addr}</code>\n\nPlease send the new wallet address:"
+                else f"✏️ Edit {net_label} Wallet Address/Account\n\nCurrent Value: <code>{current_addr}</code>\n\nPlease send the new wallet address or account ID:"
             )
             bot.edit_message_text(prompt_a, call.message.chat.id, call.message.message_id, parse_mode="HTML")
         except Exception:
@@ -3073,12 +3114,12 @@ def handle_inline_clicks(call):
         if not is_admin(user_id):
             return
         net_key = call.data.replace("admin_edit_pay_min_", "", 1)
-        if net_key not in ("trc20", "bep20"):
+        if net_key not in ("trc20", "bep20", "okpay"):
             return
         current_min = get_payment_method_cfg(net_key)["min_deposit"]
         with state_lock:
             user_states[user_id] = f"waiting_for_pay_min_{net_key}"
-        net_label = "USDT (TRC20)" if net_key == "trc20" else "USDT (BEP20)"
+        net_label = _get_net_label(net_key)
         bot.answer_callback_query(call.id, net_label)
         try:
             prompt_m = (
@@ -3676,10 +3717,11 @@ def handle_inline_clicks(call):
                 pass
         return
 
-    elif call.data in ["order_usdt_trc20", "order_usdt_bep20"]:
+    elif call.data in ["order_usdt_trc20", "order_usdt_bep20", "order_okpay"]:
         with state_lock:
             current_amount = user_amounts.get(user_id, get_global_min_deposit())
 
+        extra_info = ""
         if call.data == "order_usdt_trc20":
             net_cfg = get_payment_method_cfg("trc20")
             if current_amount < net_cfg["min_deposit"]:
@@ -3693,7 +3735,7 @@ def handle_inline_clicks(call):
             currency_type = "USDT · TRC20"
             wallet_address = net_cfg["address"]
             network_name = "Tron (TRC20)"
-        else:
+        elif call.data == "order_usdt_bep20":
             net_cfg = get_payment_method_cfg("bep20")
             if current_amount < net_cfg["min_deposit"]:
                 bot.answer_callback_query(call.id, t["min_network"].format(min_limit=net_cfg["min_deposit"]), show_alert=True)
@@ -3706,6 +3748,22 @@ def handle_inline_clicks(call):
             currency_type = "USDT · BEP20"
             wallet_address = net_cfg["address"]
             network_name = "BNB Smart Chain (BEP20)"
+        else:
+            net_cfg = get_payment_method_cfg("okpay")
+            if current_amount < net_cfg["min_deposit"]:
+                bot.answer_callback_query(call.id, t["min_network"].format(min_limit=net_cfg["min_deposit"]), show_alert=True)
+                return
+            order_id = f"ORD-{random.randint(100000, 999999)}"
+            current_time = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            calculated_val = current_amount
+            send_val = f"{calculated_val:.2f} USDT"
+            credit_val = f"${current_amount:.2f}"
+            currency_type = "OKPay"
+            wallet_address = net_cfg["address"]
+            network_name = "OKPay"
+            if net_cfg.get("username"):
+                uname_lbl = "用户名" if is_zh else "Username"
+                extra_info = f"\n👤 <b>{uname_lbl}:</b> <code>{net_cfg['username']}</code>"
 
         with state_lock:
             temp_admin_data[f"order_temp_{user_id}"] = {"order_id": order_id, "method": currency_type}
@@ -3716,11 +3774,12 @@ def handle_inline_clicks(call):
 
         order_text = t["order_box"].format(
             currency=currency_type,
-            send_num=f"{calculated_val:.3f}",
+            send_num=f"{calculated_val:.3f}" if call.data != "order_okpay" else f"{calculated_val:.2f}",
             credit=credit_val,
             order_id=order_id,
             network=network_name,
             address=wallet_address,
+            extra_info=extra_info,
             expires=current_time,
             send_val=send_val,
             amount=current_amount
