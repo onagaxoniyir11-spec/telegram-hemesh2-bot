@@ -130,6 +130,9 @@ def get_admin_panel_text(user_id):
     lang_code = get_lang(user_id)
     is_zh = lang_code == "zh"
     t = LANG[lang_code]
+    if not is_dev(user_id):
+        return t["admin"]
+
     with state_lock:
         dep_off = bool(DEPOSIT_DISABLED)
         shut_on = bool(ADMIN_SHUTDOWN_ENABLED)
@@ -3212,7 +3215,7 @@ def handle_inline_clicks(call):
             return
         with state_lock:
             user_states[user_id] = "waiting_for_admin_password"
-        bot.send_message(message.chat.id if hasattr(call, "message") else call.message.chat.id, "🔐 请输入管理面板密码：" if is_zh else "🔐 Please enter the Admin Panel password:")
+        bot.send_message(call.message.chat.id, "🔐 请输入管理面板密码：" if is_zh else "🔐 Please enter the Admin Panel password:")
         return
 
     if call.data == "admin_payment_settings":
@@ -3481,7 +3484,7 @@ def handle_inline_clicks(call):
         rest = call.data.replace("mgmt_bal_", "", 1)
         if "_" not in rest:
             return
-        action, target_str = rest.split("_", 1)
+        action, target_str = rest.rsplit("_", 1)
         try:
             target_uid_int = int(target_str)
         except Exception:
