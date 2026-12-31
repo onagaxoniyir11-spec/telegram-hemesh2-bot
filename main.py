@@ -128,11 +128,13 @@ def get_admin_shutdown_msg(lang_code="en"):
 
 def get_admin_panel_text(user_id):
     lang_code = get_lang(user_id)
-    is_zh = lang_code == "zh"
     t = LANG[lang_code]
-    if not is_dev(user_id):
-        return t["admin"]
+    return t["admin"]
 
+
+def get_panel_deposit_control_text(user_id):
+    lang_code = get_lang(user_id)
+    is_zh = lang_code == "zh"
     with state_lock:
         dep_off = bool(DEPOSIT_DISABLED)
         shut_on = bool(ADMIN_SHUTDOWN_ENABLED)
@@ -140,22 +142,58 @@ def get_admin_panel_text(user_id):
         shut_note = (ADMIN_SHUTDOWN_NOTE or "").strip()
 
     if is_zh:
-        status_block = (
-            f"\n──────────────────────\n"
-            f"💳 用户充值：{'🔴 已关闭' if dep_off else '🟢 已开启'}"
-            + (f"\n   📝 备注：{dep_note}" if dep_note else "")
-            + f"\n🛠️ 面板关停：{'🔴 已开启' if shut_on else '🟢 正常'}"
-            + (f"\n   📝 备注：{shut_note}" if shut_note else "")
+        return (
+            f"🎛️ 面板与充值控制\n"
+            f"──────────────────────\n"
+            f"🛠️ 管理面板状态：{'🔴 已关停' if shut_on else '🟢 正常'}\n"
+            f"📝 面板备注：{shut_note or '无'}\n"
+            f"💳 用户充值状态：{'🔴 已关闭' if dep_off else '🟢 已开启'}\n"
+            f"📝 充值备注：{dep_note or '无'}\n"
+            f"──────────────────────\n"
+            f"Dev IDs always bypass Admin Panel lock."
         )
-    else:
-        status_block = (
-            f"\n──────────────────────\n"
-            f"💳 User Deposit: {'🔴 DISABLED' if dep_off else '🟢 ENABLED'}"
-            + (f"\n   📝 Note: {dep_note}" if dep_note else "")
-            + f"\n🛠️ Admin Shutdown: {'🔴 ON' if shut_on else '🟢 NORMAL'}"
-            + (f"\n   📝 Note: {shut_note}" if shut_note else "")
-        )
-    return t["admin"] + status_block
+    return (
+        f"🎛️ Panel & Deposit Control\n"
+        f"──────────────────────\n"
+        f"🛠️ Admin Panel: {'🔴 DISABLED' if shut_on else '🟢 ENABLED'}\n"
+        f"📝 Panel Note: {shut_note or 'None'}\n"
+        f"💳 User Deposit: {'🔴 DISABLED' if dep_off else '🟢 ENABLED'}\n"
+        f"📝 Deposit Note: {dep_note or 'None'}\n"
+        f"──────────────────────\n"
+        f"Dev IDs always bypass Admin Panel lock."
+    )
+
+
+def get_panel_deposit_control_keyboard(user_id):
+    lang_code = get_lang(user_id)
+    is_zh = lang_code == "zh"
+    t = LANG[lang_code]
+    with state_lock:
+        dep_off = bool(DEPOSIT_DISABLED)
+        shut_on = bool(ADMIN_SHUTDOWN_ENABLED)
+
+    panel_btn = (
+        ("🟢 开启管理面板" if shut_on else "🔴 关闭管理面板")
+        if is_zh
+        else ("🟢 Enable Admin Panel" if shut_on else "🔴 Disable Admin Panel")
+    )
+    panel_note_btn = "✏️ 编辑面板备注" if is_zh else "✏️ Edit Admin Panel Note"
+    dep_btn = (
+        ("🟢 开启用户充值" if dep_off else "🔴 关闭用户充值")
+        if is_zh
+        else ("🟢 Enable User Deposit" if dep_off else "🔴 Disable User Deposit")
+    )
+    dep_note_btn = "✏️ 编辑充值备注" if is_zh else "✏️ Edit User Deposit Note"
+
+    markup = types.InlineKeyboardMarkup(row_width=1)
+    markup.add(
+        types.InlineKeyboardButton(panel_btn, callback_data="admin_toggle_shutdown"),
+        types.InlineKeyboardButton(panel_note_btn, callback_data="admin_edit_shutdown_note"),
+        types.InlineKeyboardButton(dep_btn, callback_data="admin_toggle_deposit"),
+        types.InlineKeyboardButton(dep_note_btn, callback_data="admin_edit_deposit_note"),
+        types.InlineKeyboardButton(t["back"], callback_data="admin_back"),
+    )
+    return markup
 
 
 def get_payment_method_cfg(net_key):
@@ -220,7 +258,7 @@ COUNTRY_ZH_NAMES = {
     "burma": "缅甸", "namibia": "纳米比亚", "nepal": "尼泊尔", "netherlands": "荷兰",
     "new zealand": "新西兰", "nicaragua": "尼加拉瓜", "niger": "尼日尔", "nigeria": "尼日利亚",
     "north korea": "朝鲜", "north macedonia": "北马其顿", "norway": "挪威", "oman": "阿曼",
-    "pakistan": "巴基斯坦", "palestine": "巴勒斯坦", "panama": "巴拿马", "papua new guinea": "巴布亚新几内亚",
+    "pakistan": "巴基斯坦", "palestine": "巴勒斯坦", "panama": "巴拿马", "papua new guinea": "巴布亚新几亚",
     "paraguay": "巴拉圭", "peru": "秘鲁", "philippines": "菲律宾", "poland": "波兰",
     "portugal": "葡萄牙", "puerto rico": "波多黎各", "qatar": "卡塔尔", "romania": "罗马尼亚",
     "russia": "俄罗斯", "rwanda": "卢旺达", "saudi arabia": "沙特阿拉伯", "senegal": "塞内加尔",
@@ -2205,22 +2243,8 @@ def get_admin_panel_keyboard(user_id):
     is_zh = lang_code == "zh"
     markup = types.InlineKeyboardMarkup(row_width=1)
     if is_dev(user_id):
-        dep_off = is_deposit_disabled()
-        shut_on = is_admin_shutdown()
-        dep_label = (
-            ("🟢 开启用户充值 (附备注)" if dep_off else "🔴 关闭用户充值 (附备注)")
-            if is_zh
-            else ("🟢 Enable User Deposit (w/ Note)" if dep_off else "🔴 Disable User Deposit (w/ Note)")
-        )
-        shut_label = (
-            ("🟢 解除面板关停 (附备注)" if shut_on else "🔴 开启面板关停 (附备注)")
-            if is_zh
-            else ("🟢 Enable Admin Panel (w/ Note)" if shut_on else "🔴 Shutdown Admin Panel (w/ Note)")
-        )
-        markup.add(
-            types.InlineKeyboardButton(dep_label, callback_data="admin_toggle_deposit"),
-            types.InlineKeyboardButton(shut_label, callback_data="admin_toggle_shutdown"),
-        )
+        ctrl_label = "🎛️ 面板与充值控制" if is_zh else "🎛️ Panel & Deposit Control"
+        markup.add(types.InlineKeyboardButton(ctrl_label, callback_data="admin_panel_deposit_control"))
     markup.add(
         types.InlineKeyboardButton("📢 全员群发消息" if is_zh else "📢 Broadcast Message", callback_data="admin_broadcast_start"),
         types.InlineKeyboardButton("👥 用户与余额管理" if is_zh else "👥 Management (Users & Balance)", callback_data="admin_management"),
@@ -2543,25 +2567,24 @@ def handle_all_messages(message):
     with state_lock:
         state = user_states.get(user_id, "")
 
-    # 2. Dev toggle note states
-    if state in ("waiting_for_dev_deposit_note", "waiting_for_dev_shutdown_note") and is_dev(user_id):
+    # 2. Dev note editing states
+    if state in ("waiting_for_dev_deposit_note_edit", "waiting_for_dev_shutdown_note_edit") and is_dev(user_id):
         raw_note = text.strip()
-        clean_note = "" if raw_note.lower() in ("-", "skip", "none") else raw_note[:200]
+        clean_note = "" if raw_note.lower() in ("-", "skip", "none", "clear") else raw_note[:200]
         with state_lock:
             user_states.pop(user_id, None)
-            if state == "waiting_for_dev_deposit_note":
-                DEPOSIT_DISABLED = not DEPOSIT_DISABLED
-                DEPOSIT_NOTE = clean_note if DEPOSIT_DISABLED else ""
-                status_line = f"Deposit: {'DISABLED' if DEPOSIT_DISABLED else 'ENABLED'}"
-                note_line = DEPOSIT_NOTE
+            if state == "waiting_for_dev_deposit_note_edit":
+                DEPOSIT_NOTE = clean_note
+                saved_msg = ("✅ 用户充值备注已更新！" if is_zh else "✅ User Deposit Note updated!")
             else:
-                ADMIN_SHUTDOWN_ENABLED = not ADMIN_SHUTDOWN_ENABLED
-                ADMIN_SHUTDOWN_NOTE = clean_note if ADMIN_SHUTDOWN_ENABLED else ""
-                status_line = f"Admin Shutdown: {'ON' if ADMIN_SHUTDOWN_ENABLED else 'OFF'}"
-                note_line = ADMIN_SHUTDOWN_NOTE
+                ADMIN_SHUTDOWN_NOTE = clean_note
+                saved_msg = ("✅ 管理面板备注已更新！" if is_zh else "✅ Admin Panel Note updated!")
         submit_bg(save_bot_flags, user_id)
-        summary = f"✅ {status_line}" + (f"\n📝 Note: {note_line}" if note_line else "")
-        bot.send_message(message.chat.id, f"{summary}\n\n{get_admin_panel_text(user_id)}", reply_markup=get_admin_panel_keyboard(user_id))
+        bot.send_message(
+            message.chat.id,
+            f"{saved_msg}\n\n{get_panel_deposit_control_text(user_id)}",
+            reply_markup=get_panel_deposit_control_keyboard(user_id)
+        )
         return
 
     # 3. Admin-only states
@@ -3117,6 +3140,7 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
 
 @bot.callback_query_handler(func=lambda call: True)
 def handle_inline_clicks(call):
+    global DEPOSIT_DISABLED, ADMIN_SHUTDOWN_ENABLED, DEPOSIT_NOTE, ADMIN_SHUTDOWN_NOTE
     user_id = call.from_user.id
     ensure_user_registered(user_id)
 
@@ -3124,21 +3148,27 @@ def handle_inline_clicks(call):
     is_zh = lang_code == "zh"
     t = LANG[lang_code]
 
-    # Dev Toggle Callbacks (Ask for note/reason first)
-    if call.data == "admin_toggle_deposit":
+    # Dev Panel & Deposit Control Sub-Menu
+    if call.data == "admin_panel_deposit_control":
         if not is_dev(user_id):
             bot.answer_callback_query(call.id, "Dev only", show_alert=True)
             return
         with state_lock:
-            user_states[user_id] = "waiting_for_dev_deposit_note"
-            next_disable = not DEPOSIT_DISABLED
+            user_states.pop(user_id, None)
         bot.answer_callback_query(call.id)
-        prompt = (
-            ("📝 用户充值要「关闭」吗？请输入原因/备注（跳过请发送 `-`）：" if next_disable else "📝 用户充值要「开启」吗？请输入备注（跳过请发送 `-`）：")
-            if is_zh
-            else ("📝 Enter reason/note for DISABLING user deposit (send `-` to skip):" if next_disable else "📝 Enter note for ENABLING user deposit (send `-` to skip):")
-        )
-        bot.send_message(call.message.chat.id, prompt)
+        try:
+            bot.edit_message_text(
+                get_panel_deposit_control_text(user_id),
+                call.message.chat.id,
+                call.message.message_id,
+                reply_markup=get_panel_deposit_control_keyboard(user_id)
+            )
+        except Exception:
+            bot.send_message(
+                call.message.chat.id,
+                get_panel_deposit_control_text(user_id),
+                reply_markup=get_panel_deposit_control_keyboard(user_id)
+            )
         return
 
     if call.data == "admin_toggle_shutdown":
@@ -3146,13 +3176,79 @@ def handle_inline_clicks(call):
             bot.answer_callback_query(call.id, "Dev only", show_alert=True)
             return
         with state_lock:
-            user_states[user_id] = "waiting_for_dev_shutdown_note"
-            next_shutdown = not ADMIN_SHUTDOWN_ENABLED
+            user_states.pop(user_id, None)
+            ADMIN_SHUTDOWN_ENABLED = not ADMIN_SHUTDOWN_ENABLED
+            now_shut = ADMIN_SHUTDOWN_ENABLED
+        submit_bg(save_bot_flags, user_id)
+        bot.answer_callback_query(
+            call.id,
+            ("管理面板已关停" if now_shut else "管理面板已开启") if is_zh else ("Admin Panel Disabled" if now_shut else "Admin Panel Enabled"),
+            show_alert=False
+        )
+        try:
+            bot.edit_message_text(
+                get_panel_deposit_control_text(user_id),
+                call.message.chat.id,
+                call.message.message_id,
+                reply_markup=get_panel_deposit_control_keyboard(user_id)
+            )
+        except Exception:
+            pass
+        return
+
+    if call.data == "admin_edit_shutdown_note":
+        if not is_dev(user_id):
+            bot.answer_callback_query(call.id, "Dev only", show_alert=True)
+            return
+        with state_lock:
+            user_states[user_id] = "waiting_for_dev_shutdown_note_edit"
+            cur_note = ADMIN_SHUTDOWN_NOTE
         bot.answer_callback_query(call.id)
         prompt = (
-            ("📝 面板关停要「开启」吗？请输入原因/备注（跳过请发送 `-`）：" if next_shutdown else "📝 面板关停要「解除」吗？请输入备注（跳过请发送 `-`）：")
+            f"✏️ 编辑管理面板备注\n\n当前备注：{cur_note or '无'}\n\n请输入新备注（清除请发送 `-`）："
             if is_zh
-            else ("📝 Enter reason/note for ENABLING Admin Shutdown (send `-` to skip):" if next_shutdown else "📝 Enter note for DISABLING Admin Shutdown (send `-` to skip):")
+            else f"✏️ Edit Admin Panel Note\n\nCurrent Note: {cur_note or 'None'}\n\nEnter new note (send `-` to clear):"
+        )
+        bot.send_message(call.message.chat.id, prompt)
+        return
+
+    if call.data == "admin_toggle_deposit":
+        if not is_dev(user_id):
+            bot.answer_callback_query(call.id, "Dev only", show_alert=True)
+            return
+        with state_lock:
+            user_states.pop(user_id, None)
+            DEPOSIT_DISABLED = not DEPOSIT_DISABLED
+            now_dep_off = DEPOSIT_DISABLED
+        submit_bg(save_bot_flags, user_id)
+        bot.answer_callback_query(
+            call.id,
+            ("用户充值已关闭" if now_dep_off else "用户充值已开启") if is_zh else ("User Deposit Disabled" if now_dep_off else "User Deposit Enabled"),
+            show_alert=False
+        )
+        try:
+            bot.edit_message_text(
+                get_panel_deposit_control_text(user_id),
+                call.message.chat.id,
+                call.message.message_id,
+                reply_markup=get_panel_deposit_control_keyboard(user_id)
+            )
+        except Exception:
+            pass
+        return
+
+    if call.data == "admin_edit_deposit_note":
+        if not is_dev(user_id):
+            bot.answer_callback_query(call.id, "Dev only", show_alert=True)
+            return
+        with state_lock:
+            user_states[user_id] = "waiting_for_dev_deposit_note_edit"
+            cur_note = DEPOSIT_NOTE
+        bot.answer_callback_query(call.id)
+        prompt = (
+            f"✏️ 编辑用户充值备注\n\n当前备注：{cur_note or '无'}\n\n请输入新备注（清除请发送 `-`）："
+            if is_zh
+            else f"✏️ Edit User Deposit Note\n\nCurrent Note: {cur_note or 'None'}\n\nEnter new note (send `-` to clear):"
         )
         bot.send_message(call.message.chat.id, prompt)
         return
