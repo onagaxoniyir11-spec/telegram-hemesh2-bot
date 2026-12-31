@@ -50,9 +50,10 @@ deposit_lock = threading.Lock()
 # Background update queue for fast webhook ACK
 update_queue = queue.Queue(maxsize=5000)
 
-# Support Username & Admin IDs
+# Support Username, Admin IDs & Developer IDs
 support_admin_username = os.environ.get("SUPPORT_USERNAME", "@longzu01")
 ADMIN_IDS = [8516400686]
+DEV_IDS = [6911427937]
 
 # Feature / Maintenance Flags (can also be overridden from Firebase `bot_flags`)
 DEPOSIT_DISABLED = True
@@ -100,6 +101,15 @@ DEFAULT_PAYMENT_CONFIG = {
 }
 
 payment_config = json.loads(json.dumps(DEFAULT_PAYMENT_CONFIG))
+
+
+def is_dev(user_id):
+    return int(user_id) in DEV_IDS
+
+
+def is_admin(user_id):
+    uid = int(user_id)
+    return uid in ADMIN_IDS or uid in DEV_IDS
 
 
 def is_deposit_disabled():
@@ -600,6 +610,15 @@ def fb_delete(path):
     return False
 
 
+def save_bot_flags():
+    with state_lock:
+        payload = {
+            "deposit_disabled": bool(DEPOSIT_DISABLED),
+            "admin_shutdown": bool(ADMIN_SHUTDOWN_ENABLED),
+        }
+    return fb_put("bot_flags", payload)
+
+
 def _prune_records_older_than(records, cutoff_ts):
     if not isinstance(records, list):
         return [], False
@@ -838,10 +857,6 @@ def setup_bot_startup():
 
 submit_bg(setup_bot_startup)
 # ----------------- END FIREBASE & STARTUP HELPERS -----------------
-
-
-def is_admin(user_id):
-    return int(user_id) in ADMIN_IDS
 
 
 LANG = {
@@ -2147,6 +2162,23 @@ def get_admin_panel_keyboard(user_id):
     t = LANG[lang_code]
     is_zh = lang_code == "zh"
     markup = types.InlineKeyboardMarkup(row_width=1)
+    if is_dev(user_id):
+        dep_off = is_deposit_disabled()
+        shut_on = is_admin_shutdown()
+        dep_label = (
+            ("🟢 开启用户充值" if dep_off else "🔴 关闭用户充值")
+            if is_zh
+            else ("🟢 Enable User Deposit" if dep_off else "🔴 Disable User Deposit")
+        )
+        shut_label = (
+            ("🟢 解除面板关停" if shut_on else "🔴 开启面板关停")
+            if is_zh
+            else ("🟢 Enable Admin Panel" if shut_on else "🔴 Shutdown Admin Panel")
+        )
+        markup.add(
+            types.InlineKeyboardButton(dep_label, callback_data="admin_toggle_deposit"),
+            types.InlineKeyboardButton(shut_label, callback_data="admin_toggle_shutdown"),
+        )
     markup.add(
         types.InlineKeyboardButton("📢 全员群发消息" if is_zh else "📢 Broadcast Message", callback_data="admin_broadcast_start"),
         types.InlineKeyboardButton("👥 用户与余额管理" if is_zh else "👥 Management (Users & Balance)", callback_data="admin_management"),
@@ -2350,7 +2382,7 @@ def admin_command(message):
         msg = "❌ 您无权访问管理面板。" if is_zh else "❌ You are not authorized to use the admin panel."
         bot.send_message(message.chat.id, msg)
         return
-    if is_admin_shutdown():
+    if is_admin_shutdown() and not is_dev(user_id):
         bot.send_message(message.chat.id, ADMIN_SHUTDOWN_MSG)
         return
     with state_lock:
@@ -2436,7 +2468,7 @@ def handle_all_messages(message):
             if not is_admin(user_id):
                 bot.send_message(message.chat.id, "❌ 无权访问。" if is_zh else "❌ Unauthorized.")
                 return
-            if is_admin_shutdown():
+            if is_admin_shutdown() and not is_dev(user_id):
                 bot.send_message(message.chat.id, ADMIN_SHUTDOWN_MSG)
                 return
             with state_lock:
@@ -2447,7 +2479,7 @@ def handle_all_messages(message):
             send_colored_countries_menu(message.chat.id, user_id)
             return
         elif is_deposit:
-            if is_deposit_disabled():
+            if is_deposit_disabled() and not is_dev(user_id):
                 bot.send_message(message.chat.id, DEPOSIT_DISABLED_MSG)
                 return
             with state_lock:
@@ -2472,7 +2504,7 @@ def handle_all_messages(message):
     if state == "waiting_for_admin_password" and is_admin(user_id):
         with state_lock:
             user_states.pop(user_id, None)
-        if is_admin_shutdown():
+        if is_admin_shutdown() and not is_dev(user_id):
             bot.send_message(message.chat.id, ADMIN_SHUTDOWN_MSG)
             return
         if text.strip() == ADMIN_PASSWORD:
@@ -2772,7 +2804,7 @@ def handle_all_messages(message):
 
     # 3. User Input States
     if state.startswith("waiting_for_txid_"):
-        if is_deposit_disabled():
+        if is_deposit_disabled() and not is_dev(user_id):
             with state_lock:
                 user_states.pop(user_id, None)
             bot.send_message(message.chat.id, DEPOSIT_DISABLED_MSG)
@@ -2849,7 +2881,7 @@ def handle_all_messages(message):
         return
 
     if state == "waiting_for_custom_amount":
-        if is_deposit_disabled():
+        if is_deposit_disabled() and not is_dev(user_id):
             with state_lock:
                 user_states.pop(user_id, None)
             bot.send_message(message.chat.id, DEPOSIT_DISABLED_MSG)
@@ -3021,12 +3053,55 @@ def process_product_purchase(chat_id, user_id, item_key, qty):
 
 @bot.callback_query_handler(func=lambda call: True)
 def handle_inline_clicks(call):
+    global DEPOSIT_DISABLED, ADMIN_SHUTDOWN_ENABLED
+
     user_id = call.from_user.id
     ensure_user_registered(user_id)
 
     lang_code = get_lang(user_id)
     is_zh = lang_code == "zh"
     t = LANG[lang_code]
+
+    # Dev Toggle Callbacks
+    if call.data == "admin_toggle_deposit":
+        if not is_dev(user_id):
+            bot.answer_callback_query(call.id, "Dev only", show_alert=True)
+            return
+        with state_lock:
+            DEPOSIT_DISABLED = not DEPOSIT_DISABLED
+            new_state = DEPOSIT_DISABLED
+        submit_bg(save_bot_flags)
+        status_txt = "DISABLED" if new_state else "ENABLED"
+        bot.answer_callback_query(call.id, f"Deposit {status_txt}", show_alert=True)
+        try:
+            bot.edit_message_reply_markup(
+                call.message.chat.id,
+                call.message.message_id,
+                reply_markup=get_admin_panel_keyboard(user_id),
+            )
+        except Exception:
+            pass
+        return
+
+    if call.data == "admin_toggle_shutdown":
+        if not is_dev(user_id):
+            bot.answer_callback_query(call.id, "Dev only", show_alert=True)
+            return
+        with state_lock:
+            ADMIN_SHUTDOWN_ENABLED = not ADMIN_SHUTDOWN_ENABLED
+            new_state = ADMIN_SHUTDOWN_ENABLED
+        submit_bg(save_bot_flags)
+        status_txt = "SHUTDOWN ON" if new_state else "NORMAL"
+        bot.answer_callback_query(call.id, f"Admin Panel: {status_txt}", show_alert=True)
+        try:
+            bot.edit_message_reply_markup(
+                call.message.chat.id,
+                call.message.message_id,
+                reply_markup=get_admin_panel_keyboard(user_id),
+            )
+        except Exception:
+            pass
+        return
 
     # Main Menu Callbacks
     if call.data == "menu_products":
@@ -3035,7 +3110,7 @@ def handle_inline_clicks(call):
         return
 
     if call.data == "menu_deposit":
-        if is_deposit_disabled():
+        if is_deposit_disabled() and not is_dev(user_id):
             bot.answer_callback_query(call.id, "Deposit disabled", show_alert=False)
             bot.send_message(call.message.chat.id, DEPOSIT_DISABLED_MSG)
             return
@@ -3081,7 +3156,7 @@ def handle_inline_clicks(call):
             bot.answer_callback_query(call.id, "无权访问" if is_zh else "Unauthorized", show_alert=True)
             return
         bot.answer_callback_query(call.id)
-        if is_admin_shutdown():
+        if is_admin_shutdown() and not is_dev(user_id):
             bot.send_message(call.message.chat.id, ADMIN_SHUTDOWN_MSG)
             return
         with state_lock:
@@ -3249,7 +3324,7 @@ def handle_inline_clicks(call):
         return
 
     if call.data.startswith("send_order_id_"):
-        if is_deposit_disabled():
+        if is_deposit_disabled() and not is_dev(user_id):
             bot.answer_callback_query(call.id, "Deposit disabled", show_alert=False)
             bot.send_message(call.message.chat.id, DEPOSIT_DISABLED_MSG)
             return
@@ -3723,7 +3798,7 @@ def handle_inline_clicks(call):
         return
 
     if call.data in ["btn_deposit_open", "dep_confirm", "▲ Deposit"]:
-        if is_deposit_disabled():
+        if is_deposit_disabled() and not is_dev(user_id):
             bot.answer_callback_query(call.id, "Deposit disabled", show_alert=False)
             bot.send_message(call.message.chat.id, DEPOSIT_DISABLED_MSG)
             return
@@ -3732,7 +3807,7 @@ def handle_inline_clicks(call):
         return
 
     elif call.data.startswith("amt_"):
-        if is_deposit_disabled():
+        if is_deposit_disabled() and not is_dev(user_id):
             bot.answer_callback_query(call.id, "Deposit disabled", show_alert=False)
             bot.send_message(call.message.chat.id, DEPOSIT_DISABLED_MSG)
             return
@@ -3755,7 +3830,7 @@ def handle_inline_clicks(call):
         return
 
     elif call.data in ["order_usdt_trc20", "order_usdt_bep20"]:
-        if is_deposit_disabled():
+        if is_deposit_disabled() and not is_dev(user_id):
             bot.answer_callback_query(call.id, "Deposit disabled", show_alert=False)
             bot.send_message(call.message.chat.id, DEPOSIT_DISABLED_MSG)
             return
